@@ -1,0 +1,317 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#000000">
+<title>Clavier lunettes</title>
+<link rel="icon" href="data:,">
+<style>
+  html, body { margin:0; height:100%; background:#000; color:#fff; font-family: system-ui, -apple-system, "Segoe UI", sans-serif; overflow:hidden; }
+  video { display:none; }
+  canvas { position:fixed; inset:0; width:100%; height:100%; touch-action:none; }
+  #reglages { position:fixed; right:10px; top: calc(env(safe-area-inset-top) + 8px); z-index:3; display:flex; gap:6px; flex-wrap:wrap; justify-content:flex-end; max-width:70%; }
+  #reglages.cache { opacity:0; pointer-events:none; }
+  button { font:inherit; font-size:14px; font-weight:600; color:#fff; background:#ffffff22; border:1px solid #ffffff44; border-radius:10px; padding:7px 10px; }
+  #menu { position:fixed; left:10px; top: calc(env(safe-area-inset-top) + 8px); z-index:4; opacity:.45; }
+  #demarrer { position:fixed; inset:0; z-index:5; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:14px; padding:24px; text-align:center; background:#000; }
+  #demarrer h1 { margin:0; color:#f6a6c8; }
+  #demarrer p { margin:0; max-width:520px; line-height:1.5; opacity:.9; }
+  #demarrer button { font-size:18px; padding:12px 24px; background:#f6a6c8; color:#1a0f24; border:0; }
+</style>
+</head>
+<body>
+<video id="video" autoplay muted playsinline></video>
+<canvas id="ecran"></canvas>
+<div id="reglages" class="cache">
+  <button id="bStereo">Vue : simple</button>
+  <button id="bFond">Fond : noir (lunettes)</button>
+  <button id="bCam">Caméra : arrière</button>
+  <button id="bMode">Mode : pincer</button>
+  <button id="bCopier">Copier</button>
+  <button id="bEffacer">Effacer</button>
+</div>
+<button id="menu">⚙︎</button>
+
+<div id="demarrer">
+  <h1>Clavier lunettes</h1>
+  <p>Un clavier d'ordinateur complet qui flotte devant toi. Fond noir = transparent dans des lunettes AR ; « vue côte à côte » pour un casque où l'on glisse le téléphone. Vise une touche avec tes doigts et <b>pince le pouce et l'index</b> pour taper.</p>
+  <p style="font-size:14px;opacity:.7">Le mieux : téléphone en paysage, caméra arrière tournée vers tes mains.</p>
+  <button id="go">Activer la caméra</button>
+  <p id="erreur" style="color:#ff9aa8"></p>
+</div>
+
+<script type="module">
+import { FilesetResolver, HandLandmarker } from "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/vision_bundle.mjs";
+
+const $ = (id) => document.getElementById(id);
+const video = $("video"), cv = $("ecran"), ctx = cv.getContext("2d");
+
+// ---------- réglages ----------
+let stereo = false, fondNoir = true, arriere = true, modeViser = false;
+$("menu").onclick = () => $("reglages").classList.toggle("cache");
+$("bStereo").onclick = () => { stereo = !stereo; $("bStereo").textContent = stereo ? "Vue : côte à côte" : "Vue : simple"; mise(); };
+$("bFond").onclick = () => { fondNoir = !fondNoir; $("bFond").textContent = fondNoir ? "Fond : noir (lunettes)" : "Fond : caméra"; };
+$("bCam").onclick = async () => { arriere = !arriere; $("bCam").textContent = arriere ? "Caméra : arrière" : "Caméra : avant"; await ouvrirCamera(); };
+$("bMode").onclick = () => { modeViser = !modeViser; $("bMode").textContent = modeViser ? "Mode : viser" : "Mode : pincer"; };
+$("bCopier").onclick = async () => { try { await navigator.clipboard.writeText(texte); flash("Copié ✓"); } catch (_) { flash("Copie impossible"); } };
+$("bEffacer").onclick = () => { texte = ""; caret = 0; sauver(); };
+
+// ---------- clavier AZERTY d'ordinateur ----------
+// [touche, largeur, (majuscule), (AltGr)]
+const RANGS = [
+  [["²",1],["&",1,"1"],["é",1,"2","~"],["\"",1,"3","#"],["'",1,"4","{"],["(",1,"5","["],["-",1,"6","|"],["è",1,"7","`"],["_",1,"8","\\"],["ç",1,"9","^"],["à",1,"0","@"],[")",1,"°","]"],["=",1,"+","}"],["⌫",2]],
+  [["Tab",1.5],["a",1],["z",1],["e",1,null,"€"],["r",1],["t",1],["y",1],["u",1],["i",1],["o",1],["p",1],["^",1,"¨"],["$",1,"£","¤"],["Entrée",1.5]],
+  [["Verr",1.8],["q",1],["s",1],["d",1],["f",1],["g",1],["h",1],["j",1],["k",1],["l",1],["m",1],["ù",1,"%"],["*",1,"µ"],["Entrée",1.2]],
+  [["⇧",1.3],["<",1,">"],["w",1],["x",1],["c",1],["v",1],["b",1],["n",1],[",",1,"?"],[";",1,"."],[":",1,"/"],["!",1,"§"],["⇧",2.7]],
+  [["Ctrl",1.4],["Alt",1.2],["espace",6.4],["AltGr",1.3],["←",1],["↑",1],["↓",1],["→",1],["Suppr",1.3]],
+];
+let shift = false, verr = false, altgr = false, ctrl = false;
+let touches = [];   // {k, maj, alt, x, y, w, h} en coordonnées "oeil" (0..W, 0..H)
+let W = 0, H = 0;   // taille d'un oeil
+
+function mise() {
+  const d = devicePixelRatio || 1;
+  cv.width = innerWidth * d; cv.height = innerHeight * d;
+  ctx.setTransform(d, 0, 0, d, 0, 0);
+  W = stereo ? innerWidth / 2 : innerWidth; H = innerHeight;
+  // clavier : 92 % de large, sur le bas ; texte au-dessus
+  const kx = W * 0.04, kw = W * 0.92, kh = H * (stereo ? 0.42 : 0.5), ky = H - kh - H * 0.04;
+  const gap = Math.max(2, kw * 0.006), rh = (kh - gap * 4) / 5;
+  touches = [];
+  RANGS.forEach((rang, ri) => {
+    const total = rang.reduce((s, k) => s + k[1], 0);
+    const u = (kw - gap * (rang.length - 1)) / total;
+    let x = kx;
+    for (const [k, l, maj, alt] of rang) {
+      touches.push({ k, maj, alt, x, y: ky + ri * (rh + gap), w: u * l, h: rh });
+      x += u * l + gap;
+    }
+  });
+}
+addEventListener("resize", mise);
+
+// ---------- texte avec curseur ----------
+let texte = "", caret = 0, message = "", messageJusqua = 0;
+try { texte = localStorage.getItem("clavier-lunettes") || ""; caret = texte.length; } catch (_) {}
+const sauver = () => { try { localStorage.setItem("clavier-lunettes", texte); } catch (_) {} };
+const flash = (m) => { message = m; messageJusqua = performance.now() + 1500; };
+const inserer = (c) => { texte = texte.slice(0, caret) + c + texte.slice(caret); caret += c.length; sauver(); };
+
+function ligneDe(i) { const avant = texte.slice(0, i); const debut = avant.lastIndexOf("\n") + 1; return { debut, col: i - debut }; }
+function bougerVertical(sens) {
+  const { debut, col } = ligneDe(caret);
+  if (sens < 0) { if (debut === 0) { caret = 0; return; } const p = ligneDe(debut - 1); caret = Math.min(p.debut + col, debut - 1); }
+  else { const fin = texte.indexOf("\n", caret); if (fin < 0) { caret = texte.length; return; } const finSuiv = texte.indexOf("\n", fin + 1); caret = Math.min(fin + 1 + col, finSuiv < 0 ? texte.length : finSuiv); }
+}
+
+let audio;
+function clic() {
+  try {
+    audio = audio || new (window.AudioContext || window.webkitAudioContext)();
+    const o = audio.createOscillator(), g = audio.createGain();
+    o.frequency.value = 760; g.gain.setValueAtTime(0.05, audio.currentTime); g.gain.exponentialRampToValueAtTime(0.0001, audio.currentTime + 0.05);
+    o.connect(g).connect(audio.destination); o.start(); o.stop(audio.currentTime + 0.06);
+  } catch (_) {}
+}
+
+let appuiVisuel = null, appuiJusqua = 0;
+function appuyer(t) {
+  appuiVisuel = t; appuiJusqua = performance.now() + 140; clic();
+  const k = t.k;
+  if (k === "⇧") { shift = !shift; return; }
+  if (k === "Verr") { verr = !verr; return; }
+  if (k === "AltGr") { altgr = !altgr; return; }
+  if (k === "Ctrl") { ctrl = !ctrl; return; }
+  if (k === "Alt") return;
+  if (ctrl) {                                                   // raccourcis utiles
+    ctrl = false;
+    if (k === "a") { caret = texte.length; flash("Tout sélectionné → Copier"); }
+    else if (k === "c" || k === "x") { navigator.clipboard?.writeText(texte).then(() => flash("Copié ✓")).catch(() => {}); if (k === "x") { texte = ""; caret = 0; sauver(); } }
+    else if (k === "⌫") { const av = texte.slice(0, caret).replace(/\S+\s*$/, ""); texte = av + texte.slice(caret); caret = av.length; sauver(); }
+    return;
+  }
+  if (k === "⌫") { if (caret > 0) { texte = texte.slice(0, caret - 1) + texte.slice(caret); caret--; sauver(); } return; }
+  if (k === "Suppr") { texte = texte.slice(0, caret) + texte.slice(caret + 1); sauver(); return; }
+  if (k === "←") { caret = Math.max(0, caret - 1); return; }
+  if (k === "→") { caret = Math.min(texte.length, caret + 1); return; }
+  if (k === "↑") { bougerVertical(-1); return; }
+  if (k === "↓") { bougerVertical(1); return; }
+  if (k === "Entrée") { inserer("\n"); return; }
+  if (k === "Tab") { inserer("    "); return; }
+  if (k === "espace") { inserer(" "); return; }
+  let c = k;
+  if (altgr && t.alt) c = t.alt;
+  else if (k.length === 1 && /[a-zàâäéèêëîïôöùûüç]/.test(k) && !t.maj) c = (shift !== verr) ? k.toUpperCase() : k;
+  else if (shift !== verr && t.maj) c = t.maj;
+  inserer(c);
+  shift = false; altgr = false;
+}
+
+// ---------- dessin (un oeil ; recopié pour l'autre en vue côte à côte) ----------
+function libelle(t) {
+  if (altgr && t.alt) return t.alt;
+  const maj = shift !== verr;
+  if (t.k.length === 1 && /[a-zàâäéèêëîïôöùûüç]/.test(t.k) && !t.maj) return maj ? t.k.toUpperCase() : t.k;
+  if (maj && t.maj) return t.maj;
+  return t.k;
+}
+function dessinerOeil(curseurs, survols) {
+  // texte
+  const tx = W * 0.04, ty = H * 0.05, tw = W * 0.92, th = H * (stereo ? 0.42 : 0.36);
+  ctx.fillStyle = "#0b0b12cc"; ctx.strokeStyle = "#f6a6c8aa"; ctx.lineWidth = 1.5;
+  ctx.beginPath(); ctx.roundRect(tx, ty, tw, th, 12); ctx.fill(); ctx.stroke();
+  const fs = Math.max(12, Math.min(26, W / 38));
+  ctx.font = `${fs}px ui-monospace, Menlo, monospace`; ctx.textBaseline = "top"; ctx.fillStyle = "#fff";
+  const maxCol = Math.max(10, Math.floor((tw - 20) / (fs * 0.6)));
+  // découpe en lignes affichées (avec retour auto) en suivant la position du curseur
+  const lignes = []; let pos = 0, caretL = 0, caretC = 0;
+  for (const brute of texte.split("\n")) {
+    let reste = brute;
+    do {
+      const morceau = reste.slice(0, maxCol);
+      if (caret >= pos && caret <= pos + morceau.length && !(caret === pos + morceau.length && reste.length > maxCol)) { caretL = lignes.length; caretC = caret - pos; }
+      lignes.push(morceau); pos += morceau.length; reste = reste.slice(maxCol);
+    } while (reste.length);
+    pos += 1;
+  }
+  const visibles = Math.max(1, Math.floor((th - 16) / (fs * 1.3)));
+  const premiere = Math.max(0, caretL - visibles + 1);
+  for (let i = 0; i < visibles && premiere + i < lignes.length; i++) ctx.fillText(lignes[premiere + i], tx + 10, ty + 8 + i * fs * 1.3);
+  if ((performance.now() / 500 | 0) % 2 === 0) { ctx.fillStyle = "#f6a6c8"; ctx.fillRect(tx + 10 + caretC * fs * 0.6, ty + 8 + (caretL - premiere) * fs * 1.3, 2, fs * 1.1); }
+  if (performance.now() < messageJusqua) { ctx.fillStyle = "#ffc9a3"; ctx.fillText(message, tx + 10, ty + th - fs - 6); }
+
+  // touches
+  for (const t of touches) {
+    const actif = (t.k === "⇧" && shift) || (t.k === "Verr" && verr) || (t.k === "AltGr" && altgr) || (t.k === "Ctrl" && ctrl);
+    const appui = appuiVisuel === t && performance.now() < appuiJusqua;
+    const survol = survols.has(t);
+    ctx.fillStyle = appui ? "#f6a6c8" : survol ? "#f6a6c855" : "#14101cd0";
+    ctx.strokeStyle = actif ? "#ffc9a3" : survol ? "#f6a6c8" : "#f6a6c866";
+    ctx.lineWidth = survol || actif ? 2 : 1;
+    ctx.beginPath(); ctx.roundRect(t.x, t.y, t.w, t.h, Math.min(8, t.h * 0.2)); ctx.fill(); ctx.stroke();
+    const lab = libelle(t);
+    ctx.fillStyle = appui ? "#1a0f24" : actif ? "#ffc9a3" : "#fff";
+    ctx.font = `600 ${Math.min(t.h * 0.42, lab.length > 2 ? t.w * 0.28 : t.w * 0.55)}px system-ui, sans-serif`;
+    ctx.textAlign = "center"; ctx.textBaseline = "middle";
+    ctx.fillText(lab, t.x + t.w / 2, t.y + t.h / 2 + 1);
+    if (t.alt && !altgr && t.h > 26) { ctx.fillStyle = "#ffc9a388"; ctx.font = `${t.h * 0.22}px system-ui`; ctx.fillText(t.alt, t.x + t.w * 0.78, t.y + t.h * 0.78); }
+    ctx.textAlign = "left";
+  }
+  // curseurs des doigts
+  for (const c of curseurs) {
+    ctx.beginPath(); ctx.arc(c.x, c.y, c.pince ? 7 : 12, 0, 7);
+    ctx.fillStyle = c.pince ? "#f6a6c8" : "#f6a6c855"; ctx.fill(); ctx.lineWidth = 2.5; ctx.strokeStyle = "#ffc9a3"; ctx.stroke();
+    if (c.jauge > 0) { ctx.beginPath(); ctx.arc(c.x, c.y, 17, -Math.PI / 2, -Math.PI / 2 + c.jauge * Math.PI * 2); ctx.strokeStyle = "#f6a6c8"; ctx.lineWidth = 3; ctx.stroke(); }
+  }
+}
+
+// ---------- caméra + mains ----------
+let mains = null, flux = null;
+async function ouvrirCamera() {
+  if (flux) flux.getTracks().forEach((t) => t.stop());
+  flux = await navigator.mediaDevices.getUserMedia({ video: { facingMode: arriere ? "environment" : "user", width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false });
+  video.srcObject = flux; await video.play();
+}
+async function chargerMains() {
+  const vision = await FilesetResolver.forVisionTasks("https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm");
+  const options = (delegate) => ({
+    baseOptions: { modelAssetPath: "https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task", delegate },
+    runningMode: "VIDEO", numHands: 2, minHandDetectionConfidence: 0.5, minTrackingConfidence: 0.5,
+  });
+  try { return await HandLandmarker.createFromOptions(vision, options("GPU")); }
+  catch (_) { return await HandLandmarker.createFromOptions(vision, options("CPU")); }
+}
+// point vidéo (0..1) -> point dans un oeil (recadrage "cover" ; miroir si caméra avant)
+function versOeil(p) {
+  const vw = video.videoWidth || 1, vh = video.videoHeight || 1;
+  const s = Math.max(W / vw, H / vh), dx = (W - vw * s) / 2, dy = (H - vh * s) / 2;
+  const x = arriere ? p.x : 1 - p.x;
+  return { x: x * vw * s + dx, y: p.y * vh * s + dy };
+}
+function dessinerVideo(ox) {
+  const vw = video.videoWidth || 1, vh = video.videoHeight || 1;
+  const s = Math.max(W / vw, H / vh), dw = vw * s, dh = vh * s;
+  ctx.save(); ctx.beginPath(); ctx.rect(ox, 0, W, H); ctx.clip();
+  ctx.globalAlpha = 0.6;
+  if (!arriere) { ctx.translate(ox + W, 0); ctx.scale(-1, 1); ctx.drawImage(video, (W - dw) / 2, (H - dh) / 2, dw, dh); }
+  else ctx.drawImage(video, ox + (W - dw) / 2, (H - dh) / 2, dw, dh);
+  ctx.restore();
+}
+const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+function toucheSous(p) {
+  let best = null, bd = Infinity;
+  for (const t of touches) {
+    const dx = Math.max(t.x - p.x, 0, p.x - (t.x + t.w)), dy = Math.max(t.y - p.y, 0, p.y - (t.y + t.h));
+    const d = Math.hypot(dx, dy); if (d === 0) return t;
+    if (d < bd) { bd = d; best = t; }
+  }
+  return bd < 8 ? best : null;
+}
+
+const SEUIL_PINCE = 0.24, SEUIL_LACHE = 0.48, IMAGES_PINCE = 2, PAUSE_MS = 300, VISER_MS = 800;
+const suivi = [0, 1].map(() => ({ x: 0, y: 0, vu: false, pince: false, hist: [], survol: null, depuis: 0, dejaTape: false, serre: 0, dernier: 0 }));
+let dernierT = -1, dernierRes = { landmarks: [] };
+
+function boucle() {
+  requestAnimationFrame(boucle);
+  if (!mains || video.readyState < 2) return;
+  const t = performance.now();
+  if (video.currentTime !== dernierT) { dernierT = video.currentTime; dernierRes = mains.detectForVideo(video, t); }
+  const lm = dernierRes.landmarks || [];
+  const curseurs = [], survols = new Set();
+
+  suivi.forEach((s, i) => {
+    const h = lm[i];
+    if (!h) { s.vu = false; s.pince = false; s.hist = []; s.survol = null; s.serre = 0; return; }
+    const pouce = versOeil(h[4]), index = versOeil(h[8]), poignet = versOeil(h[0]), base = versOeil(h[9]);
+    const ratio = dist(pouce, index) / Math.max(dist(poignet, base), 1);
+    const cible = modeViser ? index : { x: (pouce.x + index.x) / 2, y: (pouce.y + index.y) / 2 };
+    const a = s.vu ? 0.3 : 1;
+    s.x += (cible.x - s.x) * a; s.y += (cible.y - s.y) * a; s.vu = true;
+    s.hist.push({ x: s.x, y: s.y }); if (s.hist.length > 8) s.hist.shift();
+    const sous = toucheSous(s); if (sous) survols.add(sous);
+    let jauge = 0;
+    if (modeViser) {
+      if (sous !== s.survol) { s.survol = sous; s.depuis = t; s.dejaTape = false; }
+      else if (sous && !s.dejaTape) { jauge = Math.min((t - s.depuis) / VISER_MS, 1); if (jauge >= 1) { appuyer(sous); s.dejaTape = true; } }
+    } else if (!s.pince) {
+      s.serre = ratio < SEUIL_PINCE ? s.serre + 1 : 0;
+      if (s.serre >= IMAGES_PINCE && t - s.dernier > PAUSE_MS) {
+        s.pince = true; s.serre = 0; s.dernier = t;
+        const cibleT = toucheSous(s.hist[0] || s) || sous; if (cibleT) appuyer(cibleT);
+      }
+    } else if (ratio > SEUIL_LACHE) s.pince = false;
+    curseurs.push({ x: s.x, y: s.y, pince: s.pince, jauge });
+  });
+
+  ctx.fillStyle = "#000"; ctx.fillRect(0, 0, innerWidth, innerHeight);
+  const yeux = stereo ? [0, W] : [0];
+  for (const ox of yeux) {
+    if (!fondNoir) dessinerVideo(ox);
+    ctx.save(); ctx.beginPath(); ctx.rect(ox, 0, W, H); ctx.clip(); ctx.translate(ox, 0);
+    dessinerOeil(curseurs, survols);
+    ctx.restore();
+  }
+  if (!lm.length) { ctx.fillStyle = "#ffffffaa"; ctx.font = "15px system-ui"; for (const ox of yeux) ctx.fillText("Montre tes mains à la caméra ✋", ox + 16, H * 0.5); }
+}
+
+// au doigt sur l'écran aussi (pratique pour tester)
+cv.addEventListener("pointerdown", (e) => { const x = stereo ? e.clientX % W : e.clientX; const t = toucheSous({ x, y: e.clientY }); if (t) appuyer(t); });
+
+$("go").onclick = async () => {
+  $("go").disabled = true; $("go").textContent = "Chargement…"; $("erreur").textContent = "";
+  try {
+    await ouvrirCamera();
+    mains = await chargerMains();
+    $("demarrer").remove(); mise(); boucle();
+  } catch (e) {
+    $("go").disabled = false; $("go").textContent = "Réessayer";
+    $("erreur").textContent = e && e.name === "NotAllowedError" ? "La caméra a été refusée : autorise-la dans les réglages." : "Impossible de démarrer : " + (e && e.message ? e.message : e);
+  }
+};
+mise();
+</script>
+</body>
+</html>

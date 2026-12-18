@@ -210,7 +210,8 @@ function toucheSous(pt) {
 }
 
 // état de chaque main (on suit jusqu'à 2 mains : on peut taper à deux doigts)
-const suivi = [0, 1].map(() => ({ x: 0, y: 0, vu: false, pince: false, hist: [], survol: null, depuis: 0, dejaTape: false }));
+const suivi = [0, 1].map(() => ({ x: 0, y: 0, vu: false, pince: false, hist: [], survol: null, depuis: 0, dejaTape: false, serre: 0, dernier: 0 }));
+const SEUIL_PINCE = 0.24, SEUIL_LACHE = 0.48, IMAGES_PINCE = 2, PAUSE_MS = 320, VISER_MS = 800;
 let dernierT = -1;
 
 function boucle() {
@@ -232,24 +233,28 @@ function boucle() {
     const ratio = dist(pouce, index) / taille;               // écart pouce-index, rapporté à la taille de la main
     // curseur : en mode "pincer", milieu pouce-index ; en mode "viser", bout de l'index. Lissé.
     const cible = modeViser ? index : { x: (pouce.x + index.x) / 2, y: (pouce.y + index.y) / 2 };
-    const a = s.vu ? 0.45 : 1;
+    const a = s.vu ? 0.3 : 1;                                  // lissage plus fort : curseur plus calme
     s.x += (cible.x - s.x) * a; s.y += (cible.y - s.y) * a; s.vu = true;
-    s.hist.push({ x: s.x, y: s.y }); if (s.hist.length > 6) s.hist.shift();
+    s.hist.push({ x: s.x, y: s.y }); if (s.hist.length > 8) s.hist.shift();
 
     const el = toucheSous(s);
     if (el) el.classList.add("survol");
 
     if (modeViser) {
       if (el !== s.survol) { s.survol = el; s.depuis = t; s.dejaTape = false; }
-      else if (el && !s.dejaTape && t - s.depuis > 550) { appuyer(el); s.dejaTape = true; }
+      else if (el && !s.dejaTape && t - s.depuis > VISER_MS) { appuyer(el); s.dejaTape = true; }
     } else {
       // pincement avec hystérésis ; la touche est prise là où était le curseur JUSTE AVANT de pincer
-      if (!s.pince && ratio < 0.33) {
-        s.pince = true;
-        const avant = s.hist[0] || s;
-        const cibleEl = toucheSous(avant) || el;
-        if (cibleEl) appuyer(cibleEl);
-      } else if (s.pince && ratio > 0.5) s.pince = false;
+      // il faut un vrai pincement (pouce et index qui se touchent), tenu 2 images, et une petite pause entre deux lettres
+      if (!s.pince) {
+        s.serre = ratio < SEUIL_PINCE ? s.serre + 1 : 0;
+        if (s.serre >= IMAGES_PINCE && t - s.dernier > PAUSE_MS) {
+          s.pince = true; s.serre = 0; s.dernier = t;
+          const avant = s.hist[0] || s;
+          const cibleEl = toucheSous(avant) || el;
+          if (cibleEl) appuyer(cibleEl);
+        }
+      } else if (ratio > SEUIL_LACHE) s.pince = false;
     }
 
     // dessin : petits points sur les doigts + curseur
@@ -259,7 +264,7 @@ function boucle() {
     ctx.fillStyle = s.pince ? "#f6a6c8" : "#f6a6c855"; ctx.fill();
     ctx.lineWidth = 3; ctx.strokeStyle = "#ffc9a3"; ctx.stroke();
     if (modeViser && s.survol && !s.dejaTape) {                // jauge du mode "viser"
-      const p = Math.min((t - s.depuis) / 550, 1);
+      const p = Math.min((t - s.depuis) / VISER_MS, 1);
       ctx.beginPath(); ctx.arc(s.x, s.y, 22, -Math.PI / 2, -Math.PI / 2 + p * Math.PI * 2); ctx.strokeStyle = "#f6a6c8"; ctx.lineWidth = 4; ctx.stroke();
     }
   });
