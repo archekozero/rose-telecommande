@@ -49,6 +49,7 @@
       <button id="effacer" class="discret">Effacer</button>
       <button id="mode" class="discret">Mode : pincer</button>
       <button id="camera" class="discret">Caméra ↺</button>
+      <button id="dezoom" class="discret">Dézoom</button>
     </div>
     <div id="etat"></div>
   </div>
@@ -67,6 +68,17 @@
 import { FilesetResolver, HandLandmarker } from "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/vision_bundle.mjs";
 
 const $ = (id) => document.getElementById(id);
+
+// ---------- dézoom : image entière (pas recadrée) + zoom optique minimum si le téléphone le permet ----------
+let dezoom = false;
+async function appliquerDezoom() {
+  video.style.objectFit = dezoom ? "contain" : "cover";
+  try {
+    const piste = video.srcObject && video.srcObject.getVideoTracks()[0];
+    const cap = piste && piste.getCapabilities ? piste.getCapabilities() : {};
+    if (cap.zoom) await piste.applyConstraints({ advanced: [{ zoom: dezoom ? cap.zoom.min : Math.max(cap.zoom.min, 1) }] });
+  } catch (_) {}
+}
 const video = $("video"), cv = $("dessin"), ctx = cv.getContext("2d");
 const zoneTexte = $("texte"), clavier = $("clavier"), etat = $("etat");
 
@@ -161,6 +173,7 @@ $("effacer").onclick = () => { if (!texte || confirm("Effacer tout le texte ?"))
 let modeViser = false;
 $("mode").onclick = () => { modeViser = !modeViser; $("mode").textContent = modeViser ? "Mode : viser" : "Mode : pincer"; };
 let faceAvant = true;
+$("dezoom").onclick = async () => { dezoom = !dezoom; $("dezoom").textContent = dezoom ? "Zoom" : "Dézoom"; await appliquerDezoom(); };
 $("camera").onclick = async () => { faceAvant = !faceAvant; await ouvrirCamera(); };
 
 // ---------- caméra + suivi des mains ----------
@@ -171,6 +184,7 @@ async function ouvrirCamera() {
   video.srcObject = flux;
   video.classList.toggle("miroir", faceAvant);
   await video.play();
+  await appliquerDezoom();
 }
 
 async function chargerMains() {
@@ -192,7 +206,7 @@ function redimensionner() {
 // point de la vidéo (0..1) -> point de l'écran, en tenant compte du recadrage "cover" et du miroir
 function versEcran(p) {
   const vw = video.videoWidth || 1, vh = video.videoHeight || 1, W = innerWidth, H = innerHeight;
-  const s = Math.max(W / vw, H / vh), dx = (W - vw * s) / 2, dy = (H - vh * s) / 2;
+  const s = (dezoom ? Math.min : Math.max)(W / vw, H / vh), dx = (W - vw * s) / 2, dy = (H - vh * s) / 2;
   const x = faceAvant ? 1 - p.x : p.x;
   return { x: x * vw * s + dx, y: p.y * vh * s + dy };
 }

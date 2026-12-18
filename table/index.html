@@ -42,6 +42,7 @@
   <button id="bCopier" class="discret">Copier</button>
   <button id="bEffacer" class="discret">Effacer</button>
   <button id="bCam" class="discret">Caméra ↺</button>
+  <button id="bZoom" class="discret">Dézoom</button>
   <label>Sensibilité <input id="sens" type="range" min="1" max="10" value="5"></label>
   <label>Rangées <input id="rang" type="range" min="50" max="140" value="85"></label>
   <label><input id="debug" type="checkbox"> Voir les doigts</label>
@@ -58,6 +59,17 @@
 import { FilesetResolver, HandLandmarker } from "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/vision_bundle.mjs";
 
 const $ = (id) => document.getElementById(id);
+
+// ---------- dézoom : image entière (pas recadrée) + zoom optique minimum si le téléphone le permet ----------
+let dezoom = false;
+async function appliquerDezoom() {
+  video.style.objectFit = dezoom ? "contain" : "cover";
+  try {
+    const piste = video.srcObject && video.srcObject.getVideoTracks()[0];
+    const cap = piste && piste.getCapabilities ? piste.getCapabilities() : {};
+    if (cap.zoom) await piste.applyConstraints({ advanced: [{ zoom: dezoom ? cap.zoom.min : Math.max(cap.zoom.min, 1) }] });
+  } catch (_) {}
+}
 const video = $("video"), cv = $("ecran"), ctx = cv.getContext("2d");
 
 // =================== dictionnaire (touches sans accents -> mot, fréquence) ===================
@@ -204,6 +216,7 @@ async function ouvrirCamera() {
   if (flux) flux.getTracks().forEach((t) => t.stop());
   flux = await navigator.mediaDevices.getUserMedia({ video: { facingMode: arriere ? "environment" : "user", width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 60 } }, audio: false });
   video.srcObject = flux; video.classList.toggle("miroir", !arriere); await video.play();
+  await appliquerDezoom();
 }
 async function chargerMains() {
   const vision = await FilesetResolver.forVisionTasks("https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm");
@@ -217,7 +230,7 @@ async function chargerMains() {
 // pixel vidéo <-> écran (recadrage "cover", miroir si caméra avant)
 function ecran(p) {
   const vw = video.videoWidth || 1, vh = video.videoHeight || 1, W = innerWidth, H = innerHeight;
-  const s = Math.max(W / vw, H / vh), dx = (W - vw * s) / 2, dy = (H - vh * s) / 2;
+  const s = (dezoom ? Math.min : Math.max)(W / vw, H / vh), dx = (W - vw * s) / 2, dy = (H - vh * s) / 2;
   const x = arriere ? p.x : vw - p.x;
   return { x: x * s + dx, y: p.y * s + dy };
 }
@@ -343,6 +356,7 @@ function boucle() {
 $("bCalib").onclick = () => { calib = { actif: true, depuis: 0, echant: [] }; G = null; };
 $("bCopier").onclick = async () => { try { await navigator.clipboard.writeText(texteFinal().trim()); $("bCopier").textContent = "Copié ✓"; setTimeout(() => $("bCopier").textContent = "Copier", 1200); } catch (_) {} };
 $("bEffacer").onclick = () => { mots = []; enCours = []; afficher(); };
+$("bZoom").onclick = async () => { dezoom = !dezoom; $("bZoom").textContent = dezoom ? "Zoom" : "Dézoom"; await appliquerDezoom(); calib = { actif: true, depuis: 0, echant: [] }; G = null; };
 $("bCam").onclick = async () => { arriere = !arriere; await ouvrirCamera(); calib = { actif: true, depuis: 0, echant: [] }; G = null; };
 $("sens").oninput = (e) => { sens = +e.target.value; };
 $("rang").oninput = (e) => { rangees = e.target.value / 100; appliquerRangees(); };
