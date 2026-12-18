@@ -1,0 +1,364 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#000000">
+<title>Clavier sur la table</title>
+<link rel="icon" href="data:,">
+<style>
+  html, body { margin:0; height:100%; background:#000; color:#fff; font-family: system-ui, -apple-system, "Segoe UI", sans-serif; overflow:hidden; }
+  video { position:fixed; inset:0; width:100%; height:100%; object-fit:cover; }
+  video.miroir { transform:scaleX(-1); }
+  canvas { position:fixed; inset:0; width:100%; height:100%; }
+  #texte { position:fixed; left:4%; right:4%; top: calc(env(safe-area-inset-top) + 10px); z-index:3; font-size:clamp(16px, 2.4vw, 24px); line-height:1.4; text-shadow:0 1px 4px #000c; white-space:pre-wrap; word-break:break-word; max-height:28vh; overflow:hidden; }
+  #texte .mot-ok { text-decoration: underline 2px #7ee0a6; text-underline-offset:4px; }
+  #texte .brut { color:#ffd3e6; }
+  #texte .curseur { display:inline-block; width:2px; height:1.1em; background:#fff; vertical-align:-3px; animation:clig 1s steps(1) infinite; }
+  @keyframes clig { 50% { opacity:0; } }
+  #choix { position:fixed; left:4%; right:4%; top: calc(env(safe-area-inset-top) + 28vh + 14px); z-index:3; display:flex; gap:8px; }
+  #choix button { background:#ffffff26; border:1px solid #ffffff55; color:#fff; }
+  #bas { position:fixed; left:8px; right:8px; bottom: calc(env(safe-area-inset-bottom) + 8px); z-index:4; display:flex; gap:6px; flex-wrap:wrap; align-items:center; }
+  button { font:inherit; font-size:14px; font-weight:600; color:#1a0f24; background:#f6a6c8; border:0; border-radius:10px; padding:8px 12px; }
+  button.discret { background:#00000088; color:#fff; border:1px solid #ffffff44; }
+  label { font-size:13px; background:#00000088; padding:6px 8px; border-radius:10px; display:flex; align-items:center; gap:6px; }
+  input[type=range] { width:90px; }
+  #consigne { position:fixed; left:50%; top:50%; transform:translate(-50%,-50%); z-index:4; background:#000000b0; padding:16px 20px; border-radius:16px; text-align:center; max-width:80%; line-height:1.45; }
+  #demarrer { position:fixed; inset:0; z-index:6; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:14px; padding:24px; text-align:center; background:#0b0812; }
+  #demarrer h1 { margin:0; color:#f6a6c8; }
+  #demarrer p { margin:0; max-width:560px; line-height:1.5; opacity:.9; }
+  #demarrer button { font-size:18px; padding:12px 24px; }
+</style>
+</head>
+<body>
+<video id="video" autoplay muted playsinline></video>
+<canvas id="ecran"></canvas>
+<div id="texte"></div>
+<div id="choix"></div>
+<div id="consigne" hidden></div>
+<div id="bas">
+  <button id="bCalib">Recalibrer</button>
+  <button id="bCopier" class="discret">Copier</button>
+  <button id="bEffacer" class="discret">Effacer</button>
+  <button id="bCam" class="discret">Caméra ↺</button>
+  <label>Sensibilité <input id="sens" type="range" min="1" max="10" value="5"></label>
+  <label>Rangées <input id="rang" type="range" min="50" max="140" value="85"></label>
+  <label><input id="debug" type="checkbox"> Voir les doigts</label>
+</div>
+
+<div id="demarrer">
+  <h1>Clavier sur la table</h1>
+  <p>Pose le téléphone pour qu'il voie tes deux mains sur la table (au-dessus, en face, ou dans tes lunettes). Pose les mains comme sur un clavier : <b>index gauche sur F, index droit sur J</b>. Rose dessine le clavier sous tes doigts. Tape à dix doigts sur la table, le pouce fait l'espace : les mots sont devinés même si tu tapes un peu à côté.</p>
+  <button id="go">Activer la caméra</button>
+  <p id="erreur" style="color:#ff9aa8"></p>
+</div>
+
+<script type="module">
+import { FilesetResolver, HandLandmarker } from "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/vision_bundle.mjs";
+
+const $ = (id) => document.getElementById(id);
+const video = $("video"), cv = $("ecran"), ctx = cv.getContext("2d");
+
+// =================== dictionnaire (touches sans accents -> mot, fréquence) ===================
+const DICO = new Map();              // longueur -> [{k, mot, z}]
+async function chargerDico() {
+  const txt = await (await fetch("mots.txt")).text();
+  for (const l of txt.split("\n")) {
+    const [k, m, z] = l.split("|"); if (!k) continue;
+    const formes = (m || "").split(",").map((f) => f || k);     // 1re forme vide = identique aux touches
+    const e = { k, mot: formes[0], formes, z: parseFloat(z) };
+    if (!DICO.has(k.length)) DICO.set(k.length, []);
+    DICO.get(k.length).push(e);
+  }
+}
+
+// =================== clavier AZERTY (en "unités de touche", F = origine) ===================
+// x : vers la droite ; r : +1 = rangée du haut (loin), -1 = rangée du bas (près)
+const TOUCHES = [];
+"azertyuiop".split("").forEach((c, i) => TOUCHES.push({ c, x: i - 3 - 0.25, r: 1 }));
+TOUCHES.push({ c: "⌫", x: 7.0, r: 1, w: 1.4 });
+"qsdfghjklm".split("").forEach((c, i) => TOUCHES.push({ c, x: i - 3, r: 0 }));
+TOUCHES.push({ c: "↵", x: 7.25, r: 0, w: 1.3 });
+"wxcvbn".split("").forEach((c, i) => TOUCHES.push({ c, x: i - 1.5, r: -1 }));
+TOUCHES.push({ c: ",", x: 4.5, r: -1 }, { c: ".", x: 5.5, r: -1 });
+TOUCHES.push({ c: "espace", x: 1.5, r: -2, w: 5 });
+const LETTRE = new Map(TOUCHES.filter((t) => t.c.length === 1).map((t) => [t.c, t]));
+
+// =================== géométrie : calibrage (en pixels vidéo) ===================
+let G = null;          // { o: point F, u: une touche vers la droite, v: une rangée vers le haut }
+let rangees = 0.85;    // hauteur d'une rangée / largeur d'une touche (perspective)
+const vers = (t) => ({ x: G.o.x + G.u.x * t.x + G.v.x * t.r, y: G.o.y + G.u.y * t.x + G.v.y * t.r });
+function versTouches(p) {   // pixel vidéo -> (x, r) en unités de touche
+  const dx = p.x - G.o.x, dy = p.y - G.o.y, det = G.u.x * G.v.y - G.u.y * G.v.x;
+  return { x: (dx * G.v.y - dy * G.v.x) / det, r: (G.u.x * dy - G.u.y * dx) / det };
+}
+function plusProche(k) {
+  let best = null, bd = Infinity;
+  for (const t of TOUCHES) {
+    const w = (t.w || 1) / 2, dx = Math.max(Math.abs(k.x - t.x) - w + 0.5, 0), dr = k.r - t.r;
+    const d = dx * dx + dr * dr * 1.2; if (d < bd) { bd = d; best = t; }
+  }
+  return best;
+}
+
+// =================== texte et décodage ===================
+let mots = [];            // mots validés (avec leurs alternatives)
+let enCours = [];         // frappes du mot en cours : {k:{x,r}, t: touche}
+let dernierOk = -1, okJusqua = 0;
+const SIGMA_X = 0.6, SIGMA_R = 0.55, LAMBDA = 1.1;
+
+function decoder(frappes) {
+  const n = frappes.length, cands = DICO.get(n) || [];
+  const res = [];
+  for (const e of cands) {
+    let s = LAMBDA * e.z;
+    for (let i = 0; i < n && s > -1e9; i++) {
+      const t = LETTRE.get(e.k[i]); if (!t) { s = -1e9; break; }
+      const dx = (frappes[i].k.x - t.x) / SIGMA_X, dr = (frappes[i].k.r - t.r) / SIGMA_R;
+      s -= 0.5 * (dx * dx + dr * dr);
+    }
+    if (s > -1e9) res.push({ mot: e.mot, formes: e.formes, k: e.k, s });
+  }
+  res.sort((a, b) => b.s - a.s);
+  const brut = frappes.map((f) => f.t.c).join("");
+  if (!res.length) return [{ mot: brut, s: 0 }];
+  // le meilleur mot d'abord, puis ses variantes d'accents (marché / marche), puis les autres mots
+  const out = [], vus = new Set();
+  const ajoute = (m) => { if (!vus.has(m)) { vus.add(m); out.push({ mot: m }); } };
+  res[0].formes.forEach(ajoute);
+  res.slice(1, 4).forEach((r) => ajoute(r.mot));
+  return out;
+}
+function majuscule(i) {   // début de phrase ?
+  if (i === 0) return true;
+  const avant = mots[i - 1].mot; return /[.!?]$/.test(avant) || avant === "\n";
+}
+function finirMot(signe = " ") {
+  if (enCours.length) {
+    const alts = decoder(enCours).slice(0, 4);
+    let mot = alts[0].mot;
+    mots.push({ mot, alts: alts.map((a) => a.mot), brut: enCours.map((f) => f.t.c).join("") });
+    dernierOk = mots.length - 1; okJusqua = performance.now() + 1500;
+    enCours = [];
+  }
+  if (signe === "." || signe === ",") { if (mots.length) mots[mots.length - 1].mot += signe; }
+  else if (signe === "\n") mots.push({ mot: "\n", alts: [] });
+  afficher();
+}
+function texteFinal() {
+  let s = "";
+  mots.forEach((m, i) => {
+    if (m.mot === "\n") { s = s.trimEnd() + "\n"; return; }
+    const w = majuscule(i) ? m.mot[0].toUpperCase() + m.mot.slice(1) : m.mot;
+    s += w + " ";
+  });
+  return s;
+}
+function afficher() {
+  const z = $("texte"); z.textContent = "";
+  mots.forEach((m, i) => {
+    if (m.mot === "\n") { z.appendChild(document.createTextNode("\n")); return; }
+    const sp = document.createElement("span");
+    sp.textContent = (majuscule(i) ? m.mot[0].toUpperCase() + m.mot.slice(1) : m.mot);
+    if (i === dernierOk && performance.now() < okJusqua) sp.className = "mot-ok";
+    z.appendChild(sp); z.appendChild(document.createTextNode(" "));
+  });
+  if (enCours.length) { const b = document.createElement("span"); b.className = "brut"; b.textContent = enCours.map((f) => f.t.c).join(""); z.appendChild(b); }
+  const c = document.createElement("span"); c.className = "curseur"; z.appendChild(c);
+  z.scrollTop = z.scrollHeight;
+  // propositions pour le dernier mot
+  const ch = $("choix"); ch.textContent = "";
+  const der = mots[mots.length - 1];
+  if (der && der.alts && der.alts.length > 1 && !enCours.length) {
+    for (const a of der.alts.slice(1)) { const b = document.createElement("button"); b.textContent = a; b.onclick = () => { der.mot = a; afficher(); }; ch.appendChild(b); }
+    if (der.brut && !der.alts.includes(der.brut)) { const b = document.createElement("button"); b.textContent = "« " + der.brut + " »"; b.onclick = () => { der.mot = der.brut; afficher(); }; ch.appendChild(b); }
+  }
+  try { localStorage.setItem("clavier-table", JSON.stringify(mots)); } catch (_) {}
+}
+try { mots = JSON.parse(localStorage.getItem("clavier-table") || "[]"); } catch (_) { mots = []; }
+
+let dernierEspace = 0;
+function frappe(t, k) {
+  const now = performance.now();
+  allumer(t);
+  if (t.c === "espace") {
+    if (!enCours.length && now - dernierEspace < 450 && mots.length && !/[.!?]$/.test(mots[mots.length - 1].mot)) {   // double espace = point
+      mots[mots.length - 1].mot += "."; afficher();
+    } else finirMot(" ");
+    dernierEspace = now; return;
+  }
+  if (t.c === "⌫") {
+    if (enCours.length) enCours.pop();
+    else if (mots.length) { const m = mots.pop(); if (m.brut) enCours = []; }
+    afficher(); return;
+  }
+  if (t.c === "↵") { finirMot("\n"); return; }
+  if (t.c === "." || t.c === ",") { finirMot(t.c); return; }
+  enCours.push({ k, t }); afficher();
+}
+
+// =================== caméra + mains ===================
+let mains = null, flux = null, arriere = true;
+async function ouvrirCamera() {
+  if (flux) flux.getTracks().forEach((t) => t.stop());
+  flux = await navigator.mediaDevices.getUserMedia({ video: { facingMode: arriere ? "environment" : "user", width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 60 } }, audio: false });
+  video.srcObject = flux; video.classList.toggle("miroir", !arriere); await video.play();
+}
+async function chargerMains() {
+  const vision = await FilesetResolver.forVisionTasks("https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm");
+  const options = (delegate) => ({
+    baseOptions: { modelAssetPath: "https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task", delegate },
+    runningMode: "VIDEO", numHands: 2, minHandDetectionConfidence: 0.5, minTrackingConfidence: 0.5,
+  });
+  try { return await HandLandmarker.createFromOptions(vision, options("GPU")); }
+  catch (_) { return await HandLandmarker.createFromOptions(vision, options("CPU")); }
+}
+// pixel vidéo <-> écran (recadrage "cover", miroir si caméra avant)
+function ecran(p) {
+  const vw = video.videoWidth || 1, vh = video.videoHeight || 1, W = innerWidth, H = innerHeight;
+  const s = Math.max(W / vw, H / vh), dx = (W - vw * s) / 2, dy = (H - vh * s) / 2;
+  const x = arriere ? p.x : vw - p.x;
+  return { x: x * s + dx, y: p.y * s + dy };
+}
+const px = (l) => ({ x: l.x * (video.videoWidth || 1), y: l.y * (video.videoHeight || 1), z: l.z * (video.videoWidth || 1) });
+
+// =================== calibrage : index sur F et J ===================
+let calib = { actif: true, depuis: 0, echant: [] };
+function consigne(txt) { const c = $("consigne"); c.hidden = !txt; c.innerHTML = txt || ""; }
+function mainsTriees(lm) {   // [gauche, droite] à l'écran
+  const h = lm.map((l) => l.map(px));
+  return h.length === 2 ? h.sort((a, b) => ecran(a[8]).x - ecran(b[8]).x) : null;
+}
+function etapeCalibrage(lm, t) {
+  const h = mainsTriees(lm);
+  if (!h) { calib.echant = []; consigne("Pose tes <b>deux mains</b> sur la table, comme sur un clavier ✋✋"); return; }
+  const F = h[0][8], J = h[1][8];
+  const der = calib.echant[calib.echant.length - 1];
+  if (der && (Math.hypot(F.x - der.F.x, F.y - der.F.y) > 0.012 * (video.videoWidth || 1))) calib.echant = [];   // ça bouge : on recommence
+  calib.echant.push({ F, J, wl: h[0][0], wr: h[1][0] });
+  const p = Math.min(calib.echant.length / 30, 1);
+  consigne(`Index gauche sur <b>F</b>, index droit sur <b>J</b>… ne bouge plus <br><b>${Math.round(p * 100)} %</b>`);
+  if (p >= 1) {
+    const m = (k) => ({ x: calib.echant.reduce((s, e) => s + e[k].x, 0) / calib.echant.length, y: calib.echant.reduce((s, e) => s + e[k].y, 0) / calib.echant.length });
+    const f = m("F"), j = m("J"), wl = m("wl"), wr = m("wr");
+    const u = { x: (j.x - f.x) / 3, y: (j.y - f.y) / 3 };
+    const lu = Math.hypot(u.x, u.y);
+    let n = { x: -u.y / lu, y: u.x / lu };                        // perpendiculaire...
+    const versDoigts = { x: (f.x + j.x) / 2 - (wl.x + wr.x) / 2, y: (f.y + j.y) / 2 - (wl.y + wr.y) / 2 };
+    if (n.x * versDoigts.x + n.y * versDoigts.y < 0) n = { x: -n.x, y: -n.y };   // ... orientée du poignet vers les doigts (= rangée du haut)
+    G = { o: f, u, n, lu };
+    appliquerRangees();
+    calib.actif = false; consigne("");
+    for (const s of suivi) { s.bruit = 0; s.n = 0; }
+  }
+}
+function appliquerRangees() { if (G) G.v = { x: G.n.x * G.lu * rangees, y: G.n.y * G.lu * rangees }; }
+
+// =================== détection des frappes ===================
+// Pour chaque doigt : position du bout par rapport au dos de la main (articulations 5, 9, 13, 17),
+// en 3D. Une frappe = un pic de vitesse très court. Dans chaque main, on garde le doigt le plus rapide.
+const BOUTS = [4, 8, 12, 16, 20];
+const suivi = Array.from({ length: 10 }, () => ({ prec: null, v: [0, 0, 0], bruit: 0, n: 0, dernier: 0, pos: null }));
+let sens = 5;
+function frappesMain(h, base, t, dt) {
+  const ref = [5, 9, 13, 17].reduce((a, i) => ({ x: a.x + h[i].x / 4, y: a.y + h[i].y / 4, z: a.z + h[i].z / 4 }), { x: 0, y: 0, z: 0 });
+  const taille = Math.hypot(h[0].x - h[9].x, h[0].y - h[9].y) || 1;
+  let meilleur = -1, score = 0;
+  BOUTS.forEach((b, i) => {
+    const s = suivi[base + i];
+    const rel = { x: (h[b].x - ref.x) / taille, y: (h[b].y - ref.y) / taille, z: (h[b].z - ref.z) / taille };
+    if (s.prec) {
+      // les déplacements de côté (le doigt qui va chercher une touche) comptent moins que l'appui
+      const d = { x: rel.x - s.prec.x, y: rel.y - s.prec.y, z: rel.z - s.prec.z };
+      const uh = { x: G.u.x / G.lu, y: G.u.y / G.lu }, du = d.x * uh.x + d.y * uh.y;
+      const vit = Math.hypot(du * 0.4, d.x - du * uh.x, d.y - du * uh.y, d.z * 0.8) / Math.max(dt, 8) * 16;   // par ~image à 60 i/s
+      s.v.push(vit); if (s.v.length > 3) s.v.shift();
+      if (s.n < 400) { s.bruit = (s.bruit * s.n + vit) / (s.n + 1); s.n++; } else s.bruit = s.bruit * 0.995 + vit * 0.005;
+      // pic : la vitesse vient de monter puis redescend
+      const [a, m, c] = s.v;
+      const seuil = Math.max(0.045, s.bruit * (9 - sens * 0.6)) * (i === 0 ? 1.3 : 1);
+      if (m > seuil && m >= a && m > c && t - s.dernier > 140 && m / seuil > score) { score = m / seuil; meilleur = i; }
+    }
+    s.pos = s.prec ? { x: h[b].x, y: h[b].y } : null; s.prec = rel;
+  });
+  if (meilleur >= 0) {
+    const s = suivi[base + meilleur]; s.dernier = t;
+    for (const o of suivi.slice(base, base + 5)) o.dernier = Math.max(o.dernier, t - 60);   // évite les doigts "entraînés"
+    const pos = h[BOUTS[meilleur]];
+    if (meilleur === 0) return { t: TOUCHES.find((x) => x.c === "espace"), k: null, pos };   // pouce = espace
+    const k = versTouches(pos);
+    return { t: plusProche(k), k, pos };
+  }
+  return null;
+}
+
+// =================== dessin ===================
+const allumees = new Map();
+const allumer = (t) => allumees.set(t, performance.now() + 220);
+function redim() { const d = devicePixelRatio || 1; cv.width = innerWidth * d; cv.height = innerHeight * d; ctx.setTransform(d, 0, 0, d, 0, 0); }
+addEventListener("resize", redim);
+function dessinerClavier() {
+  if (!G) return;
+  const now = performance.now();
+  for (const t of TOUCHES) {
+    const w = (t.w || 1) * 0.46, hh = 0.42;
+    const coins = [[-w, -hh], [w, -hh], [w, hh], [-w, hh]].map(([a, b]) => ecran(vers({ x: t.x + a, r: t.r + b })));
+    const on = (allumees.get(t) || 0) > now;
+    ctx.beginPath(); coins.forEach((p, i) => i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)); ctx.closePath();
+    ctx.fillStyle = on ? "#7ee0a6cc" : "#ffffff26"; ctx.fill();
+    ctx.strokeStyle = on ? "#7ee0a6" : "#ffffff66"; ctx.lineWidth = 1.2; ctx.stroke();
+    const c = ecran(vers(t)), lu = Math.hypot(coins[1].x - coins[0].x, coins[1].y - coins[0].y) / (t.w || 1);
+    ctx.fillStyle = on ? "#0b2a18" : "#ffffffcc"; ctx.font = `600 ${Math.max(9, lu * 0.42)}px system-ui`; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+    ctx.fillText(t.c === "espace" ? "␣" : t.c.toUpperCase(), c.x, c.y);
+  }
+  ctx.textAlign = "left";
+}
+
+let dernierT = -1, dernierTemps = 0, res = { landmarks: [] };
+function boucle() {
+  requestAnimationFrame(boucle);
+  if (!mains || video.readyState < 2) return;
+  const t = performance.now();
+  let neuf = false;
+  if (video.currentTime !== dernierT) { dernierT = video.currentTime; res = mains.detectForVideo(video, t); neuf = true; }
+  const lm = res.landmarks || [];
+  ctx.clearRect(0, 0, innerWidth, innerHeight);
+  if (calib.actif) { if (neuf) etapeCalibrage(lm, t); }
+  else if (neuf) {
+    const dt = t - dernierTemps; dernierTemps = t;
+    const h = mainsTriees(lm) || (lm.length === 1 ? [lm[0].map(px)] : []);
+    if (lm.length === 2) h.forEach((main, i) => { const f = frappesMain(main, i * 5, t, dt); if (f && f.t) frappe(f.t, f.k); });
+    else suivi.forEach((s) => { s.prec = null; s.v = [0, 0, 0]; });
+    consigne(lm.length < 2 ? "Je ne vois pas tes deux mains 👀" : "");
+  }
+  dessinerClavier();
+  if ($("debug").checked || calib.actif) {
+    for (const l of lm) for (const b of [0, 4, 8, 12, 16, 20]) { const p = ecran(px(l[b])); ctx.beginPath(); ctx.arc(p.x, p.y, b ? 5 : 3, 0, 7); ctx.fillStyle = b === 8 ? "#f6a6c8" : "#ffffffaa"; ctx.fill(); }
+  } else for (const l of lm) for (const b of BOUTS) { const p = ecran(px(l[b])); ctx.beginPath(); ctx.arc(p.x, p.y, 3.5, 0, 7); ctx.fillStyle = "#ffffffcc"; ctx.fill(); }
+  if (dernierOk >= 0 && t > okJusqua && t < okJusqua + 60) afficher();   // fin du soulignement vert
+}
+
+// =================== boutons ===================
+$("bCalib").onclick = () => { calib = { actif: true, depuis: 0, echant: [] }; G = null; };
+$("bCopier").onclick = async () => { try { await navigator.clipboard.writeText(texteFinal().trim()); $("bCopier").textContent = "Copié ✓"; setTimeout(() => $("bCopier").textContent = "Copier", 1200); } catch (_) {} };
+$("bEffacer").onclick = () => { mots = []; enCours = []; afficher(); };
+$("bCam").onclick = async () => { arriere = !arriere; await ouvrirCamera(); calib = { actif: true, depuis: 0, echant: [] }; G = null; };
+$("sens").oninput = (e) => { sens = +e.target.value; };
+$("rang").oninput = (e) => { rangees = e.target.value / 100; appliquerRangees(); };
+
+$("go").onclick = async () => {
+  $("go").disabled = true; $("go").textContent = "Chargement…"; $("erreur").textContent = "";
+  try {
+    await Promise.all([ouvrirCamera(), chargerDico()]);
+    mains = await chargerMains();
+    $("demarrer").remove(); redim(); afficher(); boucle();
+  } catch (e) {
+    $("go").disabled = false; $("go").textContent = "Réessayer";
+    $("erreur").textContent = e && e.name === "NotAllowedError" ? "La caméra a été refusée : autorise-la dans les réglages." : "Impossible de démarrer : " + (e && e.message ? e.message : e);
+  }
+};
+window.__test = { decoder, TOUCHES, LETTRE, get G() { return G; }, frappe, texteFinal, finirMot };
+</script>
+</body>
+</html>
