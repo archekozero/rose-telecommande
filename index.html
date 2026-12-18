@@ -359,7 +359,11 @@
         let payload = command;
         if (onPc) {
           const code = els.pcCode.value.trim();
-          if (!code) { setNotice(els.commandNotice, "Entre le code de Rose (dis « Rose, code wifi » au PC).", true); return; }
+          if (!code) {
+            setNotice(els.commandNotice, "Entre d'abord le code de Rose, en haut de la page (dis « Rose, code wifi » au PC).", true);
+            els.pcCode.scrollIntoView({ behavior: "smooth", block: "center" }); els.pcCode.focus();
+            return;
+          }
           payload = `${code} ${command}`;
           try { localStorage.setItem("rose-pc-code", code); } catch (_) { /* Stockage facultatif. */ }
         }
