@@ -119,6 +119,7 @@
       <h2 id="command-title">Parler à Rose</h2>
       <label for="command-input">Ordre écrit</label>
       <input id="command-input" type="text" autocomplete="off" maxlength="180" placeholder="Ex. ouvre Spotify">
+      <label style="display:flex;gap:8px;align-items:center;margin-top:8px"><input id="tape-pc" type="checkbox" style="width:auto;min-height:0"> Écrire ce texte sur le PC (dans la fenêtre ouverte)</label>
       <div class="row">
         <button id="send-button" type="button" disabled>Envoyer à Rose</button>
       </div>
@@ -366,11 +367,11 @@
       const command = els.command.value.trim();
       if (!command) { setNotice(els.commandNotice, "Écris d'abord un ordre pour Rose.", true); return; }
       try {
-        let payload = command;
+        let payload = $("tape-pc").checked ? `tape:${command}` : command;
         if (onPc) {
           const code = els.pcCode.value.trim();
           if (code) {                                                    // facultatif : sinon Rose demande « Autoriser ce téléphone ? » sur le PC
-            payload = `${code} ${command}`;
+            payload = `${code} ${payload}`;
             try { localStorage.setItem("rose-pc-code", code); } catch (_) { /* Stockage facultatif. */ }
           }
         }
