@@ -102,8 +102,8 @@
       <button id="all-button" class="secondary" type="button" style="margin-top:10px">Je ne vois pas Rose : montrer tous les appareils</button>
       <p id="ble-hint" class="notice" role="status" aria-live="polite"></p>
       <p class="hint">Choisis le pendentif « Rose » ou ton PC dans la liste. Pour le pendentif : tape le code affiché sur son écran si ton téléphone le demande.</p>
-      <label for="pc-code">Code de Rose (pour le PC)</label>
-      <input id="pc-code" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="20" placeholder="Dis « Rose, code wifi » pour l'entendre">
+      <label for="pc-code">Code de Rose (facultatif)</label>
+      <input id="pc-code" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="20" placeholder="Vide : tu autorises le téléphone sur le PC">
     </section>
 
     <section class="card" aria-labelledby="status-title">
@@ -287,7 +287,7 @@
       if (onPc) {
         const code = els.pcCode.value.trim();
         if (code) await writeText(commandCharacteristic, code, "", els.commandNotice);   // Rose répond « Connectée~ » si le code est bon
-        else setNotice(els.commandNotice, "Entre le code de Rose pour lui parler.", true);
+        else setNotice(els.commandNotice, "Premier ordre depuis ce téléphone ? Clique « Oui » sur le PC.", false);
       }
     }
 
@@ -359,13 +359,10 @@
         let payload = command;
         if (onPc) {
           const code = els.pcCode.value.trim();
-          if (!code) {
-            setNotice(els.commandNotice, "Entre d'abord le code de Rose, en haut de la page (dis « Rose, code wifi » au PC).", true);
-            els.pcCode.scrollIntoView({ behavior: "smooth", block: "center" }); els.pcCode.focus();
-            return;
+          if (code) {                                                    // facultatif : sinon Rose demande « Autoriser ce téléphone ? » sur le PC
+            payload = `${code} ${command}`;
+            try { localStorage.setItem("rose-pc-code", code); } catch (_) { /* Stockage facultatif. */ }
           }
-          payload = `${code} ${command}`;
-          try { localStorage.setItem("rose-pc-code", code); } catch (_) { /* Stockage facultatif. */ }
         }
         await writeText(commandCharacteristic, payload, "Ordre envoyé à Rose.", els.commandNotice);
         addHistory("Toi", command);
