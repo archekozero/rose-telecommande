@@ -136,6 +136,10 @@
         <input id="wifi-password" type="password" autocomplete="new-password" placeholder="Mot de passe">
         <div class="row"><button id="wifi-button" class="secondary" type="button" disabled>Envoyer le Wi-Fi au pendentif</button></div>
 
+        <label for="horaires">Horaires où le pendentif reste allumé sur batterie</label>
+        <input id="horaires" type="text" autocomplete="off" placeholder="08:00-09:00, 18:30-20:00 (vide = veille)">
+        <div class="row"><button id="horaires-button" class="secondary" type="button" disabled>Envoyer les horaires</button></div>
+
         <label for="rose-url">Lien local de Rose</label>
         <input id="rose-url" type="url" inputmode="url" autocomplete="off" placeholder="http://192.168.1.10:8787/?k=CODE">
         <div class="row"><button id="url-button" class="secondary" type="button" disabled>Envoyer le lien de Rose</button></div>
@@ -169,7 +173,8 @@
       history: $("history-list"), ssid: $("wifi-ssid"), password: $("wifi-password"),
       wifiButton: $("wifi-button"), roseUrl: $("rose-url"), urlButton: $("url-button"),
       settingsNotice: $("settings-notice"), forget: $("forget-button"), pcCode: $("pc-code"),
-      settingsCard: $("settings-card"), wifiLine: $("wifi-state").parentElement
+      settingsCard: $("settings-card"), wifiLine: $("wifi-state").parentElement,
+      horaires: $("horaires"), horairesButton: $("horaires-button")
     };
 
     let device = null;
@@ -198,6 +203,7 @@
       els.wifiButton.disabled = !connected;
       els.urlButton.disabled = !connected;
       els.forget.disabled = !connected;
+      els.horairesButton.disabled = !connected;
     }
 
     function updateFlag(element, value) {
@@ -284,6 +290,10 @@
       reconnectAttempts = 0;
       setConnection(true, onPc ? "Connecté au PC" : "Connecté au pendentif");
       setNotice(els.bleHint, onPc ? "PC connecté." : "Pendentif connecté.", false);
+      if (!onPc) {                                                   // le pendentif apprend l'heure locale (pour ses horaires)
+        const local = Math.floor(Date.now() / 1000) - new Date().getTimezoneOffset() * 60;
+        try { await configCharacteristic.writeValueWithResponse(encoder.encode(`heure=${local}`)); } catch (_) { /* pas grave */ }
+      }
       if (onPc) {
         const code = els.pcCode.value.trim();
         if (code) await writeText(commandCharacteristic, code, "", els.commandNotice);   // Rose répond « Connectée~ » si le code est bon
@@ -401,6 +411,17 @@
       }
     }
 
+    async function sendHoraires() {
+      const v = els.horaires.value.replace(/\s+/g, "");
+      if (v && !/^(\d{1,2}:\d{2}-\d{1,2}:\d{2})(,\d{1,2}:\d{2}-\d{1,2}:\d{2})*$/.test(v)) {
+        setNotice(els.settingsNotice, "Format : 08:00-09:00, 18:30-20:00", true); return;
+      }
+      try {
+        await writeText(configCharacteristic, `horaires=${v}`, v ? "Horaires envoyés au pendentif." : "Horaires effacés : veille dès qu'il ne sert plus.", els.settingsNotice);
+        try { localStorage.setItem("rose-horaires", v); } catch (_) { /* facultatif */ }
+      } catch (error) { setNotice(els.settingsNotice, error.message || "Envoi impossible.", true); }
+    }
+
     async function forgetAll() {
       if (!window.confirm("Oublier le Wi-Fi et le lien de Rose enregistrés sur le pendentif ?")) return;
       try {
@@ -427,6 +448,8 @@
     els.wifiButton.addEventListener("click", sendWifi);
     els.urlButton.addEventListener("click", sendRoseUrl);
     els.forget.addEventListener("click", forgetAll);
+    els.horairesButton.addEventListener("click", sendHoraires);
+    try { els.horaires.value = localStorage.getItem("rose-horaires") || ""; } catch (_) { /* facultatif */ }
 
     try { els.command.value = localStorage.getItem("rose-last-command") || ""; } catch (_) { /* Stockage facultatif. */ }
     if (!navigator.bluetooth) setNotice(els.bleHint, "Ouvre cette page dans l'app Bluefy", true);
