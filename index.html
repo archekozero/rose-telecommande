@@ -1,0 +1,446 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#1a0f24">
+  <title>Rose — pendentif</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #1a0f24;
+      --panel: #281833;
+      --panel-soft: #33203e;
+      --pink: #f6a6c8;
+      --peach: #ffc9a9;
+      --text: #fff7fb;
+      --muted: #d3bfd1;
+      --good: #a9e7bd;
+      --bad: #ff9aab;
+      --line: #60466b;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      padding: max(18px, env(safe-area-inset-top)) 16px max(24px, env(safe-area-inset-bottom));
+      background: radial-gradient(ellipse at 50% -10%, #482b53 0, var(--bg) 56%);
+      color: var(--text);
+      font: 17px/1.5 system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    }
+    main { width: min(100%, 620px); margin: 0 auto; }
+    header { text-align: center; padding: 18px 8px 20px; }
+    .pixel-title {
+      margin: 0;
+      color: var(--pink);
+      font: 800 clamp(38px, 12vw, 58px)/1.05 ui-monospace, "SFMono-Regular", Consolas, monospace;
+      letter-spacing: .12em;
+      text-shadow: 3px 3px 0 #8e557c, 6px 6px 0 #442a50;
+    }
+    .subtitle { margin: 16px 0 0; color: var(--muted); }
+    .card {
+      margin: 14px 0;
+      padding: 18px;
+      border: 1px solid var(--line);
+      border-radius: 22px;
+      background: linear-gradient(145deg, rgba(51,32,62,.97), rgba(37,23,47,.97));
+      box-shadow: 0 12px 30px rgba(0,0,0,.2);
+    }
+    h2 { margin: 0 0 12px; color: var(--peach); font-size: 20px; }
+    .status-line { display: flex; justify-content: space-between; gap: 12px; padding: 7px 0; border-bottom: 1px solid rgba(255,255,255,.08); }
+    .status-line:last-of-type { border-bottom: 0; }
+    .status-value { text-align: right; overflow-wrap: anywhere; }
+    .good { color: var(--good); }
+    .bad { color: var(--bad); }
+    .muted { color: var(--muted); }
+    .notice { min-height: 1.5em; margin: 12px 0 0; color: var(--peach); }
+    label { display: block; margin: 14px 0 6px; color: var(--muted); font-weight: 650; }
+    input, button { width: 100%; min-height: 50px; border-radius: 14px; font: inherit; }
+    input {
+      padding: 11px 13px;
+      border: 1px solid #76577e;
+      background: #180e20;
+      color: var(--text);
+    }
+    input:focus { outline: 3px solid rgba(246,166,200,.42); border-color: var(--pink); }
+    button {
+      padding: 11px 15px;
+      border: 0;
+      background: var(--pink);
+      color: #28152a;
+      font-weight: 800;
+      cursor: pointer;
+      touch-action: manipulation;
+    }
+    button.secondary { background: var(--peach); }
+    button.danger { background: #d95775; color: #fff; }
+    button:disabled { cursor: not-allowed; opacity: .48; }
+    .row { display: grid; grid-template-columns: 1fr; gap: 10px; margin-top: 12px; }
+    details summary { min-height: 48px; display: flex; align-items: center; color: var(--pink); font-size: 19px; font-weight: 800; cursor: pointer; }
+    details[open] summary { margin-bottom: 8px; }
+    .hint { margin: 7px 0; color: var(--muted); font-size: 14px; }
+    ol { margin: 10px 0 0; padding-left: 24px; }
+    li { padding: 4px 0; overflow-wrap: anywhere; }
+    .empty { color: var(--muted); }
+    @media (min-width: 480px) {
+      body { padding-right: 22px; padding-left: 22px; }
+      .row.two { grid-template-columns: 1fr 1fr; }
+    }
+      [hidden] { display: none !important; }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <h1 class="pixel-title">ROSE</h1>
+      <p class="subtitle">Ton pendentif, relié à ton téléphone par Bluetooth.</p>
+    </header>
+
+    <section class="card" aria-labelledby="connection-title">
+      <h2 id="connection-title">Connexion</h2>
+      <button id="connect-button" type="button">Connecter Rose</button>
+      <button id="all-button" class="secondary" type="button" style="margin-top:10px">Je ne vois pas Rose : montrer tous les appareils</button>
+      <p id="ble-hint" class="notice" role="status" aria-live="polite"></p>
+      <p class="hint">Choisis le pendentif « Rose » ou ton PC dans la liste. Pour le pendentif : tape le code affiché sur son écran si ton téléphone le demande.</p>
+      <label for="pc-code">Code de Rose (pour le PC)</label>
+      <input id="pc-code" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="20" placeholder="Dis « Rose, code wifi » pour l'entendre">
+    </section>
+
+    <section class="card" aria-labelledby="status-title">
+      <h2 id="status-title">État</h2>
+      <div class="status-line"><span>Bluetooth</span><strong id="connection-state" class="status-value bad">Déconnecté</strong></div>
+      <div class="status-line"><span>Wi-Fi du pendentif</span><strong id="wifi-state" class="status-value muted">Inconnu</strong></div>
+      <div class="status-line"><span>Lien de Rose</span><strong id="rose-state" class="status-value muted">Inconnu</strong></div>
+      <div class="status-line"><span>Adresse IP</span><strong id="ip-state" class="status-value">—</strong></div>
+      <div class="status-line"><span>Dernier message</span><strong id="msg-state" class="status-value">—</strong></div>
+    </section>
+
+    <section class="card" aria-labelledby="command-title">
+      <h2 id="command-title">Parler à Rose</h2>
+      <label for="command-input">Ordre écrit</label>
+      <input id="command-input" type="text" autocomplete="off" maxlength="180" placeholder="Ex. ouvre Spotify">
+      <div class="row">
+        <button id="send-button" type="button" disabled>Envoyer à Rose</button>
+      </div>
+      <p id="command-notice" class="notice" role="status" aria-live="polite"></p>
+      <h2 style="margin-top:20px">Historique</h2>
+      <ol id="history-list" aria-live="polite"><li class="empty">Aucun échange pour le moment.</li></ol>
+    </section>
+
+    <section class="card" id="settings-card">
+      <details>
+        <summary>Réglages du pendentif</summary>
+        <label for="wifi-ssid">Nom du Wi-Fi (SSID)</label>
+        <input id="wifi-ssid" type="text" autocomplete="off" placeholder="Nom du réseau">
+        <label for="wifi-password">Mot de passe Wi-Fi</label>
+        <input id="wifi-password" type="password" autocomplete="new-password" placeholder="Mot de passe">
+        <div class="row"><button id="wifi-button" class="secondary" type="button" disabled>Envoyer le Wi-Fi au pendentif</button></div>
+
+        <label for="rose-url">Lien local de Rose</label>
+        <input id="rose-url" type="url" inputmode="url" autocomplete="off" placeholder="http://192.168.1.10:8787/?k=CODE">
+        <div class="row"><button id="url-button" class="secondary" type="button" disabled>Envoyer le lien de Rose</button></div>
+        <p id="settings-notice" class="notice" role="status" aria-live="polite"></p>
+        <p class="hint">Le Wi-Fi et le lien ne sont pas mémorisés dans cette page.</p>
+        <div class="row"><button id="forget-button" class="danger" type="button" disabled>Oublier tout</button></div>
+      </details>
+    </section>
+  </main>
+
+  <script>
+    "use strict";
+
+    const SERVICE_UUID = "524f5345-0001-4a1e-8b6a-726f73650001";
+    const STATUS_UUID = "524f5345-0002-4a1e-8b6a-726f73650001";
+    const CMD_UUID = "524f5345-0003-4a1e-8b6a-726f73650001";
+    const CONFIG_UUID = "524f5345-0004-4a1e-8b6a-726f73650001";
+    const PC_SERVICE_UUID = "524f5345-0011-4a1e-8b6a-726f73650001";   // Rose sur le PC (rose_ble.exe)
+    const PC_STATUS_UUID = "524f5345-0012-4a1e-8b6a-726f73650001";
+    const PC_CMD_UUID = "524f5345-0013-4a1e-8b6a-726f73650001";
+    const MAX_WRITE_BYTES = 180;
+    let onPc = false;                                                  // connecté au PC (true) ou au pendentif (false)
+    const decoder = new TextDecoder("utf-8");
+    const encoder = new TextEncoder();
+
+    const $ = (id) => document.getElementById(id);
+    const els = {
+      connect: $("connect-button"), bleHint: $("ble-hint"), connection: $("connection-state"),
+      wifi: $("wifi-state"), rose: $("rose-state"), ip: $("ip-state"), msg: $("msg-state"),
+      command: $("command-input"), send: $("send-button"), commandNotice: $("command-notice"),
+      history: $("history-list"), ssid: $("wifi-ssid"), password: $("wifi-password"),
+      wifiButton: $("wifi-button"), roseUrl: $("rose-url"), urlButton: $("url-button"),
+      settingsNotice: $("settings-notice"), forget: $("forget-button"), pcCode: $("pc-code"),
+      settingsCard: $("settings-card"), wifiLine: $("wifi-state").parentElement
+    };
+
+    let device = null;
+    let gattServer = null;
+    let statusCharacteristic = null;
+    let commandCharacteristic = null;
+    let configCharacteristic = null;
+    let reconnectAttempts = 0;
+    let reconnecting = false;
+    let disconnectHandler = null;
+    let statusHandler = null;
+    let messageHistory = [];
+    let lastStatusMsg = "";
+
+    function setNotice(element, text, isError) {
+      element.textContent = text || "";
+      element.classList.toggle("bad", Boolean(isError));
+      element.classList.toggle("good", Boolean(text) && !isError);
+    }
+
+    function setConnection(connected, text) {
+      els.connection.textContent = text || (connected ? "Connecté" : "Déconnecté");
+      els.connection.classList.toggle("good", connected);
+      els.connection.classList.toggle("bad", !connected);
+      els.send.disabled = !connected;
+      els.wifiButton.disabled = !connected;
+      els.urlButton.disabled = !connected;
+      els.forget.disabled = !connected;
+    }
+
+    function updateFlag(element, value) {
+      const on = value === true || value === 1;
+      element.textContent = on ? "Oui" : "Non";
+      element.classList.toggle("good", on);
+      element.classList.toggle("bad", !on);
+      element.classList.remove("muted");
+    }
+
+    function addHistory(label, text) {
+      const stamp = new Date().toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+      messageHistory.unshift({ label, text: String(text), stamp });
+      messageHistory = messageHistory.slice(0, 10);
+      renderHistory();
+    }
+
+    function renderHistory() {
+      els.history.replaceChildren();
+      if (!messageHistory.length) {
+        const li = document.createElement("li");
+        li.className = "empty";
+        li.textContent = "Aucun échange pour le moment.";
+        els.history.append(li);
+        return;
+      }
+      for (const item of messageHistory) {
+        const li = document.createElement("li");
+        const strong = document.createElement("strong");
+        strong.textContent = `${item.stamp} · ${item.label} : `;
+        li.append(strong, document.createTextNode(item.text));
+        els.history.append(li);
+      }
+    }
+
+    function handleStatus(event) {
+      const text = decoder.decode(event.target.value);
+      try {
+        const status = JSON.parse(text);
+        updateFlag(els.wifi, status.wifi);
+        updateFlag(els.rose, status.rose);
+        els.ip.textContent = typeof status.ip === "string" && status.ip ? status.ip : "—";
+        els.msg.textContent = typeof status.msg === "string" && status.msg ? status.msg : "—";
+        if (typeof status.msg === "string" && status.msg && status.msg !== lastStatusMsg) addHistory("Rose", status.msg);
+        if (typeof status.msg === "string" && status.msg) lastStatusMsg = status.msg;
+      } catch (_) {
+        els.msg.textContent = text || "Message illisible";
+        if (text) addHistory("Message", text);
+      }
+    }
+
+    async function readInitialStatus() {
+      try {
+        const value = await statusCharacteristic.readValue();
+        handleStatus({ target: { value } });
+      } catch (_) {
+        // Les notifications restent actives si la lecture initiale n'est pas disponible.
+      }
+    }
+
+    async function attachGatt() {
+      if (!device || !device.gatt) throw new Error("Le pendentif ne propose pas de connexion BLE GATT.");
+      gattServer = await device.gatt.connect();
+      let service = null;
+      try { service = await gattServer.getPrimaryService(PC_SERVICE_UUID); } catch (_) { service = null; }
+      onPc = Boolean(service);
+      if (onPc) {
+        statusCharacteristic = await service.getCharacteristic(PC_STATUS_UUID);
+        commandCharacteristic = await service.getCharacteristic(PC_CMD_UUID);
+        configCharacteristic = null;
+      } else {
+        service = await gattServer.getPrimaryService(SERVICE_UUID);
+        statusCharacteristic = await service.getCharacteristic(STATUS_UUID);
+        commandCharacteristic = await service.getCharacteristic(CMD_UUID);
+        configCharacteristic = await service.getCharacteristic(CONFIG_UUID);
+      }
+      els.settingsCard.hidden = onPc;
+      els.wifiLine.hidden = onPc;
+      if (statusHandler) statusCharacteristic.removeEventListener("characteristicvaluechanged", statusHandler);
+      statusHandler = handleStatus;
+      statusCharacteristic.addEventListener("characteristicvaluechanged", statusHandler);
+      await statusCharacteristic.startNotifications();
+      await readInitialStatus();
+      reconnectAttempts = 0;
+      setConnection(true, onPc ? "Connecté au PC" : "Connecté au pendentif");
+      setNotice(els.bleHint, onPc ? "PC connecté." : "Pendentif connecté.", false);
+      if (onPc) {
+        const code = els.pcCode.value.trim();
+        if (code) await writeText(commandCharacteristic, code, "", els.commandNotice);   // Rose répond « Connectée~ » si le code est bon
+        else setNotice(els.commandNotice, "Entre le code de Rose pour lui parler.", true);
+      }
+    }
+
+    async function connectByGesture(event) {
+      const showAll = Boolean(event && event.currentTarget && event.currentTarget.id === "all-button");
+      if (!navigator.bluetooth) {
+        setNotice(els.bleHint, "Ouvre cette page dans l'app Bluefy", true);
+        return;
+      }
+      els.connect.disabled = true;
+      setNotice(els.bleHint, "Recherche de Rose…", false);
+      try {
+        device = await navigator.bluetooth.requestDevice(showAll
+          ? { acceptAllDevices: true, optionalServices: [SERVICE_UUID, PC_SERVICE_UUID] }   // le PC peut s'annoncer sous son nom Windows
+          : { filters: [{ name: "Rose" }, { services: [PC_SERVICE_UUID] }], optionalServices: [SERVICE_UUID, PC_SERVICE_UUID] });
+        if (disconnectHandler) device.removeEventListener("gattserverdisconnected", disconnectHandler);
+        disconnectHandler = onDisconnected;
+        device.addEventListener("gattserverdisconnected", disconnectHandler);
+        await attachGatt();
+      } catch (error) {
+        const message = error && error.name === "NotFoundError" ? "Aucune Rose sélectionnée." : (error && error.message) || "Connexion impossible.";
+        setNotice(els.bleHint, message, true);
+        setConnection(false);
+      } finally {
+        els.connect.disabled = false;
+      }
+    }
+
+    function delay(ms) { return new Promise((resolve) => setTimeout(resolve, ms)); }
+
+    async function onDisconnected() {
+      setConnection(false, "Connexion perdue");
+      if (reconnecting || !device) return;
+      reconnecting = true;
+      setNotice(els.bleHint, "Connexion perdue. Tentative de reconnexion…", false);
+      try {
+        while (reconnectAttempts < 3 && device && !device.gatt.connected) {
+          reconnectAttempts += 1;
+          setConnection(false, `Reconnexion ${reconnectAttempts}/3…`);
+          await delay(800 * reconnectAttempts);
+          try {
+            await attachGatt();
+            return;
+          } catch (_) {
+            // Une nouvelle tentative suit si le pendentif reste disponible.
+          }
+        }
+        if (device) setNotice(els.bleHint, "Reconnexion impossible après 3 essais. Appuie sur « Connecter le pendentif ».", true);
+      } finally {
+        reconnecting = false;
+        if (device && device.gatt.connected) reconnectAttempts = 0;
+      }
+    }
+
+    async function writeText(characteristic, text, successMessage, noticeElement) {
+      const bytes = encoder.encode(text);
+      if (bytes.length > MAX_WRITE_BYTES) {
+        throw new Error(`Trop long : ${bytes.length} octets. Maximum : ${MAX_WRITE_BYTES} octets.`);
+      }
+      if (!characteristic || !device || !device.gatt.connected) throw new Error("Connecte d'abord le pendentif.");
+      await characteristic.writeValueWithResponse(bytes);
+      if (successMessage) setNotice(noticeElement, successMessage, false);
+    }
+
+    async function sendCommand() {
+      const command = els.command.value.trim();
+      if (!command) { setNotice(els.commandNotice, "Écris d'abord un ordre pour Rose.", true); return; }
+      try {
+        let payload = command;
+        if (onPc) {
+          const code = els.pcCode.value.trim();
+          if (!code) { setNotice(els.commandNotice, "Entre le code de Rose (dis « Rose, code wifi » au PC).", true); return; }
+          payload = `${code} ${command}`;
+          try { localStorage.setItem("rose-pc-code", code); } catch (_) { /* Stockage facultatif. */ }
+        }
+        await writeText(commandCharacteristic, payload, "Ordre envoyé à Rose.", els.commandNotice);
+        addHistory("Toi", command);
+        try { localStorage.setItem("rose-last-command", command); } catch (_) { /* Stockage facultatif. */ }
+      } catch (error) {
+        setNotice(els.commandNotice, error.message || "Envoi impossible.", true);
+      }
+    }
+
+    async function sendWifi() {
+      const ssid = els.ssid.value;
+      const password = els.password.value;
+      if (!ssid) { setNotice(els.settingsNotice, "Entre le nom du Wi-Fi (laisse le mot de passe vide si le réseau est ouvert).", true); return; }
+      if (/[\t\r\n]/.test(ssid) || /[\t\r\n]/.test(password)) {
+        setNotice(els.settingsNotice, "Le nom et le mot de passe ne peuvent pas contenir de tabulation ou de retour à la ligne.", true);
+        return;
+      }
+      try {
+        await writeText(configCharacteristic, `wifi=${ssid}\t${password}`, "Identifiants Wi-Fi envoyés au pendentif.", els.settingsNotice);
+        els.password.value = "";
+      } catch (error) {
+        setNotice(els.settingsNotice, error.message || "Envoi impossible.", true);
+      }
+    }
+
+    async function sendRoseUrl() {
+      const url = els.roseUrl.value.trim();
+      if (!url.startsWith("http://") || !url.includes("k=")) {
+        setNotice(els.settingsNotice, "Le lien doit commencer par http:// et contenir k=.", true);
+        return;
+      }
+      try {
+        await writeText(configCharacteristic, `rose=${url}`, "Lien de Rose envoyé au pendentif.", els.settingsNotice);
+      } catch (error) {
+        setNotice(els.settingsNotice, error.message || "Envoi impossible.", true);
+      }
+    }
+
+    async function forgetAll() {
+      if (!window.confirm("Oublier le Wi-Fi et le lien de Rose enregistrés sur le pendentif ?")) return;
+      try {
+        try {
+          await writeText(configCharacteristic, "oublie", "", els.settingsNotice);
+        } catch (error) {
+          if (device && device.gatt.connected) throw error;           // le pendentif redémarre tout de suite : la coupure est normale
+        }
+        device = null;                                               // pas de reconnexion auto : l'appairage a été effacé
+        setConnection(false, "Pendentif remis à zéro");
+        setNotice(els.settingsNotice, "Pendentif remis à zéro. Dans Réglages > Bluetooth de l'iPhone, touche « Rose » puis « Oublier cet appareil » avant de le reconnecter.", false);
+        els.ssid.value = "";
+        els.password.value = "";
+        els.roseUrl.value = "";
+      } catch (error) {
+        setNotice(els.settingsNotice, error.message || "Réinitialisation impossible.", true);
+      }
+    }
+
+    els.connect.addEventListener("click", connectByGesture);
+    $("all-button").addEventListener("click", connectByGesture);
+    els.send.addEventListener("click", sendCommand);
+    els.command.addEventListener("keydown", (event) => { if (event.key === "Enter") sendCommand(); });
+    els.wifiButton.addEventListener("click", sendWifi);
+    els.urlButton.addEventListener("click", sendRoseUrl);
+    els.forget.addEventListener("click", forgetAll);
+
+    try { els.command.value = localStorage.getItem("rose-last-command") || ""; } catch (_) { /* Stockage facultatif. */ }
+    if (!navigator.bluetooth) setNotice(els.bleHint, "Ouvre cette page dans l'app Bluefy", true);
+
+    try { els.pcCode.value = localStorage.getItem("rose-pc-code") || ""; } catch (_) { /* Stockage facultatif. */ }
+
+    // Page ouverte depuis Rose (https://IP:8788/pendentif?k=CODE) : le lien de Rose est pré-rempli
+    try {
+      const k = new URLSearchParams(location.search).get("k");
+      const port = Number(location.port) || 0;
+      if (k && location.protocol === "https:" && port > 1) {
+        els.roseUrl.value = `http://${location.hostname}:${port - 1}/?k=${encodeURIComponent(k)}`;
+        if (!els.pcCode.value) els.pcCode.value = k;
+      }
+    } catch (_) { /* Lien à coller à la main. */ }
+  </script>
+</body>
+</html>
